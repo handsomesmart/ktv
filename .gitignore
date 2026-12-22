@@ -1,0 +1,10 @@
+.claude/settings.local.json
+.env*
+*.key
+node_modules/
+# 匯出的收藏和歌詞備份、錄音，只留在自己的電腦
+*backup*.json
+*.lrc
+*.webm
+*.m4a
+*.mp4

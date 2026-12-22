@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- YouTube 播放器需要知道網頁來源，否則會出現錯誤 153 -->
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#17141F">
+<title>我的 KTV</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2317141F'/%3E%3Cpath d='M12 8l12 8-12 8z' fill='%23F0997B'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-restart" viewBox="0 0 24 24"><path d="M5 5v5h5M5.6 10a7.5 7.5 0 1 1-1 5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3.5"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 5l9 7-9 7z" fill="currentColor"/><path d="M18.5 5v14"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+</svg>
+
+<main class="app" id="app">
+  <section class="stage" aria-label="播放">
+    <div class="video" id="video">
+      <div id="player"></div>
+      <p class="placeholder">影片會在這裡播放</p>
+    </div>
+    <div class="info">
+      <div class="now">
+        <h1 id="nowTitle">還沒有歌</h1>
+        <p id="nowChannel"></p>
+      </div>
+      <div class="notice" id="notice" role="alert" hidden>
+        <p id="noticeText"></p>
+        <button type="button" class="btn" id="noticeNext">跳到下一首</button>
+      </div>
+      <div class="controls">
+        <button type="button" class="big" id="restart" disabled><svg><use href="#i-restart"/></svg>重唱</button>
+        <button type="button" class="big accent" id="toggle" disabled><svg><use id="toggleIcon" href="#i-play"/></svg><span id="toggleText">播放</span></button>
+        <button type="button" class="big" id="skip" disabled><svg><use href="#i-next"/></svg>切歌</button>
+        <button type="button" class="big desktop-only" id="expand" aria-pressed="false"><svg><use id="expandIcon" href="#i-expand"/></svg><span id="expandText">放大</span></button>
+      </div>
+    </div>
+  </section>
+
+  <section class="side" aria-label="點歌和待播">
+    <div class="picker" id="picker" data-view="idle">
+      <div class="sheet-head">
+        <h2>點歌</h2>
+        <button type="button" class="icon-btn" id="closePicker" aria-label="關閉點歌"><svg><use href="#i-close"/></svg></button>
+      </div>
+      <form class="search" id="searchForm" role="search">
+        <div class="search-row">
+          <input id="searchInput" type="search" enterkeyhint="search" autocomplete="off" placeholder="輸入歌名或歌手" aria-label="輸入歌名或歌手，或貼上 YouTube 連結">
+          <button type="submit" class="btn" id="searchBtn">搜尋</button>
+          <button type="button" class="icon-btn" id="openSettings" aria-label="設定"><svg><use href="#i-settings"/></svg></button>
+        </div>
+        <fieldset class="modes">
+          <legend class="sr-only">要找哪一種影片</legend>
+          <label><input type="radio" name="mode" value="inst" checked><span>伴奏</span></label>
+          <label><input type="radio" name="mode" value="ktv"><span>KTV</span></label>
+          <label><input type="radio" name="mode" value="original"><span>原版</span></label>
+        </fieldset>
+      </form>
+
+      <p class="idle-hint">輸入歌名後按搜尋，或直接貼上 YouTube 連結加入待播。</p>
+
+      <div class="results" id="results">
+        <div class="panel-head">
+          <p id="resultsInfo" role="status"></p>
+          <button type="button" class="btn" id="closeResults">關閉結果</button>
+        </div>
+        <ul class="songs" id="resultList"></ul>
+      </div>
+
+      <div class="settings" id="settings">
+        <div class="panel-head">
+          <h2>設定</h2>
+          <button type="button" class="btn" id="closeSettings">關閉</button>
+        </div>
+        <form id="keyForm">
+          <label for="keyInput">YouTube API 金鑰</label>
+          <p class="muted" id="keyState"></p>
+          <input id="keyInput" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="在這裡貼上金鑰">
+          <label class="check"><input type="checkbox" id="showKey"> 顯示金鑰</label>
+          <div class="row">
+            <button type="submit" class="btn" id="saveKey">儲存並檢查</button>
+            <button type="button" class="btn" id="removeKey">移除金鑰</button>
+          </div>
+          <p id="keyMessage" role="status"></p>
+        </form>
+        <p class="muted">金鑰只存在這個瀏覽器裡，搜尋時只會傳給 Google。換手機或換瀏覽器要再輸入一次。</p>
+        <details>
+          <summary>怎麼取得金鑰？</summary>
+          <ol>
+            <li>登入 <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud</a>，建立一個專案，名稱可以取 ktv。</li>
+            <li>打開 <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a>，確認上方選的是剛才的專案，按「啟用」。</li>
+            <li>打開 <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">憑證</a>，按「建立憑證」，選「API 金鑰」。</li>
+            <li>「應用程式限制」選「網站」，把下面兩行分別加進去：<code id="originA"></code><code id="originB"></code></li>
+            <li>「API 限制」選「限制金鑰」，只勾 YouTube Data API v3。</li>
+            <li>儲存後複製金鑰，貼到上面的欄位。</li>
+          </ol>
+        </details>
+      </div>
+    </div>
+
+    <div class="tabs-view" id="tabsView">
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" id="tabQueue" aria-selected="true" aria-controls="panelQueue">待播<span id="queueCount"></span></button>
+      </div>
+      <div class="tab-panel" role="tabpanel" id="panelQueue" aria-labelledby="tabQueue">
+        <p class="empty" id="queueEmpty">搜尋歌名，點第一首歌</p>
+        <ol class="songs" id="queueList"></ol>
+      </div>
+    </div>
+  </section>
+
+  <div class="bottom-bar"><button type="button" class="big accent" id="openPicker">點歌</button></div>
+</main>
+</body>
+</html>
