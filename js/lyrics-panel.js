@@ -1,9 +1,12 @@
-// 歌詞分頁：顯示、找歌詞、貼歌詞、對時間、微調。
+// 歌詞分頁：顯示、找歌詞、貼歌詞、對時間、微調、空耳。
 import { el, icon } from './dom.js';
 import { button, confirmButton } from './song-row.js';
 import { formatDuration } from './util.js';
 import { parseLyrics, toLrc, indexAt, isSynced } from './lrc.js';
 import { searchLyrics } from './lrclib.js';
+import { languagesOf } from './mishear/languages.js';
+import { koreanToMishear, koreanToRoman } from './mishear/korean.js';
+import { render } from './mishear/japanese.js';
 import { startTiming, resumeAt, mark, undo, isDone } from './timing.js';
 
 const STEP = 0.5;
@@ -13,10 +16,11 @@ const FULL = '瀏覽器沒有空間存歌詞了，這次沒有存到。';
  * @param root   放歌詞的分頁
  * @param player 需要 time() 和 seek()
  * @param store  createLyricsStore 的結果
+ * @param readings createReadings 的結果，查日文讀音用
  * @param guess  (song) => {name, artist}，搜尋欄預填的內容
  * @param onTiming (bool) 開始或結束對時間
  */
-export function createLyricsPanel({ root, player, store, guess, onTiming }) {
+export function createLyricsPanel({ root, player, store, readings, guess, onTiming }) {
   const tools = el('div', { className: 'lyrics-tools' });
   const body = el('div', { className: 'lyrics-body' });
   const foot = el('div', { className: 'lyrics-foot' });
@@ -28,6 +32,9 @@ export function createLyricsPanel({ root, player, store, guess, onTiming }) {
   let active = null;    // 目前標示的是第幾行；null 代表要重新對齊
   let nodes = [];
   let menuOpen = false;
+  let auto = [];        // 每一行自動轉的 { mishear, roman }，不用轉的是 null
+  let editing = null;   // 正在改空耳：{ index, commit }
+  let adding = false;   // 每一行都顯示「＋空耳」，給沒有自動轉換的語言用
   let wasVisible = false;
   let scrollPausedUntil = 0;
 
@@ -45,17 +52,27 @@ export function createLyricsPanel({ root, player, store, guess, onTiming }) {
 
   function show(message = '') {
     if (timing) endTiming();
+    editing?.commit();
     record = song && store.get(song.id);
     if (!song) return draw({ main: [el('p', { className: 'empty', textContent: '開始播歌後，歌詞會出現在這裡' })] });
     if (!record) return find();
 
     const synced = isSynced(record.lines);
     const done = record.lines.filter((l) => l.t != null).length;
+    const languages = languagesOf(record.lines);
+    const hasNotes = languages.some(Boolean) || Object.keys(record.edits).length > 0;
     const menu = el('div', { className: 'menu', hidden: !menuOpen },
+      ...(hasNotes ? [toggle('mishear', '空耳'), toggle('roman', '羅馬拼音')] : []),
+      button(adding ? '加完了' : '自己加空耳', adding ? '不再顯示加空耳的按鈕' : '在沒有空耳的句子自己加上空耳', () => {
+        adding = !adding;
+        if (adding) store.setView({ mishear: true });
+        menuOpen = false;
+        show(adding ? '按「＋空耳」輸入。加完後到「⋯」按「加完了」。' : '');
+      }),
       button('換歌詞', '重新找歌詞', find),
       button('改歌詞', '修改歌詞文字', paste),
       ...(synced ? [button('重新對時間', '從頭重新對時間', time)] : []),
-      confirmButton('移除', '再按一次移除', '移除這首歌的歌詞', () => { store.remove(song.id); show(); }));
+      confirmButton('移除', '再按一次移除', '移除這首歌的歌詞', () => { store.remove(song.id); readings.remove(song.id); show(); }));
     const more = el('button', { type: 'button', className: 'icon-btn', 'aria-label': '更多歌詞選項', 'aria-expanded': String(menuOpen) }, icon('more'));
     more.onclick = () => {
       menuOpen = !menuOpen;
@@ -86,14 +103,120 @@ export function createLyricsPanel({ root, player, store, guess, onTiming }) {
       message ||= done ? `已對好 ${done} 句，還有 ${record.lines.length - done} 句。` : '這份歌詞沒有時間軸，不會自動捲動。';
     }
 
-    const lines = record.lines.map((l) => el('p', { className: 'line', textContent: l.text || '♪' }));
+    const lines = record.lines.map((l, i) => el('div', { className: 'line' }, el('p', { lang: languages[i] ?? '', textContent: l.text || '♪' })));
     draw({
-      top: [row, menu, ...(message ? [note(message)] : [])],
+      top: [row, menu, ...(message ? [note(message)] : []), convertStatus],
       main: [...lines, el('p', { className: 'muted source', textContent: `歌詞來源：${record.source || '不明'}` })],
     });
     nodes = lines;
     body.classList.toggle('synced', done > 0);
+    convert(languages);
     tick();
+  }
+
+  // ── 空耳和羅馬拼音 ──
+
+  const convertStatus = el('div', { className: 'convert-status', role: 'status', hidden: true });
+
+  function toggle(name, label) {
+    const on = store.view()[name];
+    const b = button(`${label}：${on ? '開' : '關'}`, `${label}，目前${on ? '開啟' : '關閉'}`, () => {
+      editing?.commit();
+      store.setView({ [name]: !on });
+      b.replaceWith(toggle(name, label));
+      convert(languagesOf(record.lines));
+    }, 'toggle');
+    b.setAttribute('aria-pressed', String(on));
+    return b;
+  }
+
+  async function convert(languages) {
+    const { id } = song;
+    const { lines } = record;
+    const mine = nodes;
+    const japanese = lines.filter((_, i) => languages[i] === 'ja').map((l) => l.text);
+    const apply = (map) => {
+      auto = lines.map(({ text }, i) => {
+        if (languages[i] === 'ko') return { mishear: koreanToMishear(text), roman: koreanToRoman(text) };
+        return languages[i] === 'ja' && map ? render(map.get(text)) : null;
+      });
+      drawNotes();
+    };
+    convertStatus.hidden = true;
+    const known = readings.cached(id, japanese);
+    apply(known);
+    const view = store.view();
+    if (known || !(view.mishear || view.roman)) return;
+
+    convertStatus.hidden = false;
+    convertStatus.replaceChildren(note('正在準備日文讀音，第一次要下載約 18 MB 的字典…'));
+    try {
+      const map = await readings.load(id, japanese);
+      if (nodes !== mine) return; // 已經換歌或換畫面
+      convertStatus.hidden = true;
+      apply(map);
+    } catch (error) {
+      if (nodes !== mine) return;
+      convertStatus.replaceChildren(note(error.message, true), button('再試一次', '再下載一次日文字典', () => convert(languages)));
+    }
+  }
+
+  /** 在每一行下面畫出空耳和羅馬拼音，正在改的那一行不動 */
+  function drawNotes() {
+    const view = store.view();
+    nodes.forEach((node, i) => {
+      if (editing?.index === i) return;
+      const { text } = record.lines[i];
+      const mine = Object.hasOwn(record.edits, text) ? record.edits[text] : null;
+      const mishear = mine ?? auto[i]?.mishear;
+      const extras = [];
+      if (view.mishear && text && (mishear || adding)) {
+        extras.push(button(mishear || '＋空耳', mishear ? `空耳：${mishear}，按一下修改` : `幫「${text}」加空耳`, () => edit(i), mishear ? 'mishear' : 'mishear add'));
+      }
+      if (view.roman && auto[i]) extras.push(el('p', { className: 'roman', textContent: auto[i].roman }));
+      node.replaceChildren(node.firstChild, ...extras);
+    });
+    if (active !== null && !editing) scrollTo(active, false);
+  }
+
+  function edit(index) {
+    editing?.commit();
+    const { id } = song;
+    const { text } = record.lines[index];
+    const automatic = auto[index]?.mishear ?? '';
+    const before = Object.hasOwn(record.edits, text) ? record.edits[text] : null;
+    const input = el('input', { value: before ?? automatic, maxLength: 200, autocomplete: 'off', enterKeyHint: 'done', 'aria-label': `「${text}」的空耳` });
+    const close = (focus = true) => {
+      editing = null;
+      drawNotes();
+      if (focus) nodes[index]?.querySelector('.mishear')?.focus({ preventScroll: true });
+    };
+    const save = (value, focus) => {
+      const next = value.trim();
+      // 清空，或改回和自動的一樣，就當作還原
+      const ok = store.setMishear(id, text, next && next !== automatic ? next : null);
+      record = store.get(id) ?? record;
+      close(focus);
+      if (!ok) {
+        convertStatus.hidden = false;
+        convertStatus.replaceChildren(note('瀏覽器沒有空間了，這次的修改沒有存到。', true));
+      }
+    };
+    const form = el('form', { className: 'mishear-edit' }, input,
+      el('div', { className: 'row' },
+        el('button', { type: 'submit', className: 'btn', textContent: '儲存' }),
+        ...(before !== null ? [button(automatic ? '還原' : '刪除', automatic ? '還原成自動轉換的空耳' : '刪除這句空耳', () => save(''))] : []),
+        button('取消', '取消修改', () => close())));
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter' && (e.isComposing || e.keyCode === 229)) e.preventDefault();
+      if (e.key === 'Escape' && !e.isComposing) close();
+    };
+    form.onsubmit = (e) => { e.preventDefault(); save(input.value); };
+    // 改到一半換歌或換畫面時，先存起來
+    editing = { index, commit: () => (input.value === (before ?? automatic) ? close(false) : save(input.value, false)) };
+    nodes[index].replaceChildren(nodes[index].firstChild, form);
+    input.focus({ preventScroll: true });
+    body.scrollTo({ top: nodes[index].offsetTop, behavior: 'instant' }); // 原句和輸入框都要看得到
   }
 
   function save(data, message) {
@@ -105,6 +228,7 @@ export function createLyricsPanel({ root, player, store, guess, onTiming }) {
   // ── 找歌詞 ──
 
   function find() {
+    editing?.commit();
     const mine = song;
     const start = guess(song);
     const name = el('input', { value: start.name, maxLength: 200, autocomplete: 'off', enterKeyHint: 'search' });
@@ -160,6 +284,7 @@ export function createLyricsPanel({ root, player, store, guess, onTiming }) {
   // ── 貼歌詞 ──
 
   function paste() {
+    editing?.commit();
     const old = record;
     const text = el('textarea', { value: old ? toLrc(old.lines) : '', rows: 10, spellcheck: false, placeholder: '一行一句。也可以貼 .lrc 內容，例如 [00:12.50]第一句' });
     const status = note(old && !isSynced(old.lines) && old.lines.some((l) => l.t != null) ? '改完儲存後，對到一半的時間要重新對。' : '');
@@ -186,6 +311,7 @@ export function createLyricsPanel({ root, player, store, guess, onTiming }) {
   // ── 對時間 ──
 
   function time() {
+    editing?.commit();
     // 之前微調過的話，先把微調算進時間裡，才能接著對
     const lines = record.lines.map((l) => ({ ...l, t: l.t == null ? null : Math.max(0, l.t + record.offset) }));
     timing = { song, source: record.source, redo: isSynced(record.lines), state: startTiming(lines) };
@@ -263,7 +389,7 @@ export function createLyricsPanel({ root, player, store, guess, onTiming }) {
 
   function scrollTo(index, smooth = true) {
     const node = nodes[index];
-    if (!node || Date.now() < scrollPausedUntil) return;
+    if (!node || editing || Date.now() < scrollPausedUntil) return;
     const still = !smooth || matchMedia('(prefers-reduced-motion: reduce)').matches;
     body.scrollTo({ top: node.offsetTop - (body.clientHeight - node.offsetHeight) / 2, behavior: still ? 'instant' : 'smooth' });
   }
@@ -295,7 +421,9 @@ export function createLyricsPanel({ root, player, store, guess, onTiming }) {
   return {
     setSong(next) {
       keepPartial();
+      editing?.commit();
       song = next;
+      adding = false;
       menuOpen = false;
       scrollPausedUntil = 0;
       show();
@@ -307,6 +435,6 @@ export function createLyricsPanel({ root, player, store, guess, onTiming }) {
       show();
     },
     /** 歌詞被匯入或另一個分頁改了 */
-    refresh() { if (!timing) show(); },
+    refresh() { if (!timing && !editing) show(); },
   };
 }

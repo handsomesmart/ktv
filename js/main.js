@@ -9,6 +9,7 @@ import { saveFile, buildBackup, readBackup } from './backup.js';
 import { createLyricsStore } from './lyrics-store.js';
 import { createLyricsPanel } from './lyrics-panel.js';
 import { guessSong } from './lrclib.js';
+import { createReadings } from './mishear/readings.js';
 import { apiErrorText, playErrorText } from './messages.js';
 import { songRow, button, pickButton, confirmButton } from './song-row.js';
 import { $, el, icon } from './dom.js';
@@ -52,7 +53,7 @@ const player = createPlayer('player', {
 });
 
 const lyricsPanel = createLyricsPanel({
-  root: $('panelLyrics'), player, store: lyrics,
+  root: $('panelLyrics'), player, store: lyrics, readings: createReadings(window.localStorage),
   guess(song) {
     const fav = favorites.get(song.id);
     const guessed = guessSong(fav?.video.title ?? song.title);

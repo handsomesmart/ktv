@@ -44,10 +44,16 @@
 import { $, el } from './js/dom.js';
 import { KOREAN, JAPANESE } from './js/mishear/samples.js';
 import { koreanToMishear, koreanToRoman } from './js/mishear/korean.js';
-import { readJapanese, loadTokenizer } from './js/mishear/japanese.js';
+import { parse, render, runsOf } from './js/mishear/japanese.js';
+import { tokenizeInWorker } from './js/mishear/readings.js';
 
 const odd = new Map();
-let tokenizer = null;
+async function readJapanese(texts) {
+  const runs = texts.flatMap(runsOf);
+  const tokens = await tokenizeInWorker(runs);
+  const lookup = new Map(runs.map((r, i) => [r, tokens[i]]));
+  return texts.map((t) => render(parse(t, { tokenize: (r) => lookup.get(r) })));
+}
 const voices = () => window.speechSynthesis?.getVoices() ?? [];
 const voiceOf = (lang) => voices().find((v) => v.lang.replace('_', '-').startsWith(lang));
 
@@ -83,11 +89,11 @@ $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText(text); $('copy').textContent = '已複製'; } catch { prompt('請複製這段文字', text); }
 };
 
-function convert() {
+async function convert() {
   const text = $('input').value;
   const isKorean = /[가-힣]/.test(text);
-  if (!isKorean && !tokenizer && text) { $('outMishear').textContent = ''; $('outRoman').textContent = '日文字典還沒載入完成。'; return; }
-  const r = isKorean || !text ? { mishear: koreanToMishear(text), roman: koreanToRoman(text) } : readJapanese(text, tokenizer);
+  const r = isKorean ? { mishear: koreanToMishear(text), roman: koreanToRoman(text) } : (await readJapanese([text]))[0];
+  if (text !== $('input').value) return; // 又打了新的字
   $('outMishear').textContent = r.mishear;
   $('outRoman').textContent = r.roman;
 }
@@ -103,11 +109,10 @@ window.speechSynthesis?.addEventListener('voiceschanged', showVoices);
 $('korean').append(...KOREAN.map((w) => row(w, { mishear: koreanToMishear(w[0]), roman: koreanToRoman(w[0]) }, 'ko')));
 showVoices();
 try {
-  tokenizer = await loadTokenizer();
-  $('japanese').append(...JAPANESE.map((w) => row(w, readJapanese(w[0], tokenizer), 'ja')));
+  const read = await readJapanese(JAPANESE.map((w) => w[0]));
+  $('japanese').append(...JAPANESE.map((w, i) => row(w, read[i], 'ja')));
   $('status').hidden = true;
   showVoices();
-  convert();
 } catch (error) {
   $('status').textContent = error.message;
 }

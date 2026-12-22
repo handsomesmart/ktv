@@ -43,3 +43,20 @@ test('不對的檔案說清楚，而且不動到現有資料', () => {
   const r = readBackup('{"app":"ktv","version":2,"favorites":[],"lyrics":{"<bad>":{},"' + B + '":{"lines":"x"}}}', fav, ly); assert.equal(r.lyrics.added, 0);
 });
 test('空間不夠時說清楚', () => { const { s, fav, ly } = setup(); s.full = true; assert.throws(() => readBackup(JSON.stringify({ app: 'ktv', version: 1, favorites: [{ id: A }] }), fav, ly), /空間/); });
+test('手動改的空耳：換歌詞、對時間、微調都保留，還能還原', () => {
+  const { ly } = setup(); assert.equal(ly.setMishear(A, 'a', 'x'), false);
+  ly.save(A, { lines, source: 'x' }); assert.deepEqual(ly.get(A).edits, {});
+  assert.ok(ly.setMishear(A, 'a', '阿')); ly.setMishear(A, '__proto__', '怪'); ly.shift(A, 0.5); ly.save(A, { lines: [{ t: 9, text: 'a' }], source: 'y' });
+  assert.equal(ly.get(A).edits.a, '阿'); assert.ok(Object.hasOwn(ly.get(A).edits, '__proto__'));
+  ly.setMishear(A, 'a', null); assert.ok(!Object.hasOwn(ly.get(A).edits, 'a'));
+});
+test('手動改的空耳跟著備份，開關和讀音不匯出', () => {
+  const a = setup(), b = setup(); a.ly.save(A, { lines, source: 'x' }); a.ly.setMishear(A, 'a', '阿'); a.s.setItem('ktv.readings.' + A, 'READING'); a.ly.setView({ roman: true });
+  const text = buildBackup(a.fav, a.ly); assert.ok(!text.includes('READING'));
+  readBackup(text, b.fav, b.ly); assert.equal(b.ly.get(A).edits.a, '阿'); assert.deepEqual(b.ly.view(), { mishear: true, roman: false });
+});
+test('開關：預設只開空耳，改了會記住', () => {
+  const { s, ly } = setup(); assert.deepEqual(ly.view(), { mishear: true, roman: false });
+  ly.setView({ roman: true }); assert.deepEqual(ly.view(), { mishear: true, roman: true }); ly.setView({ mishear: false }); assert.deepEqual(ly.view(), { mishear: false, roman: true });
+  s.m.set('ktv.view', '{x'); assert.deepEqual(ly.view(), { mishear: true, roman: false });
+});

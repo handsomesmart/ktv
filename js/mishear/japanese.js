@@ -133,42 +133,40 @@ const fix = (s) => FIXES.reduce((t, [from, to]) => t.replace(from, to), s);
 const JOINS = new Set(['助詞', '助動詞']);
 const TAILS = new Set(['接尾', '非自立']);
 
-/** 整句日文 → { mishear, roman }。英文、數字、標點保持原樣 */
-export function readJapanese(text, tokenizer) {
-  const both = { mishear: '', roman: '' };
+/** 句子裡需要查字典的片段 */
+export const runsOf = (text) => fix(text).match(JAPANESE) ?? [];
+
+/**
+ * 整句 → 讀音，可以直接存成 JSON：
+ * 字串是原樣保留的英文、數字、標點；陣列是一串詞，每個詞是片假名字串，查不到讀音的是 { surface }
+ */
+export function parse(source, tokenizer) {
+  const text = fix(source);
+  const parts = [];
   let end = 0;
-  const raw = (s) => { both.mishear += s; both.roman += s; };
   for (const match of text.matchAll(JAPANESE)) {
-    raw(text.slice(end, match.index));
+    if (match.index > end) parts.push(text.slice(end, match.index));
     end = match.index + match[0].length;
-    const words = []; // 助詞跟著前面的詞：[{ kana } | { surface }]
+    const words = []; // 助詞跟著前面的詞
     let prefix = false;
-    for (const token of tokenizer.tokenize(fix(match[0]))) {
+    for (const token of tokenizer.tokenize(match[0])) {
       const kana = readingOf(token);
-      const last = words.at(-1);
+      const joins = prefix || JOINS.has(token.pos) || TAILS.has(token.pos_detail_1);
       if (kana === null) words.push({ surface: token.surface_form });
-      else if (last?.kana && (prefix || JOINS.has(token.pos) || TAILS.has(token.pos_detail_1))) last.kana += EDGE + kana;
-      else words.push({ kana });
+      else if (joins && typeof words.at(-1) === 'string') words[words.length - 1] += EDGE + kana;
+      else words.push(kana);
       prefix = token.pos === '接頭詞';
     }
-    both.mishear += words.map((w) => w.surface ?? kanaToMishear(w.kana)).join(' ');
-    both.roman += words.map((w) => w.surface ?? kanaToRoman(w.kana)).join(' ');
+    parts.push(words);
   }
-  raw(text.slice(end));
-  return both;
+  if (end < text.length) parts.push(text.slice(end));
+  return parts;
 }
 
-// ── 在瀏覽器載入字典（約 18 MB，只在需要時下載） ──
-
-let loading = null;
-export function loadTokenizer(base = 'vendor/kuromoji') {
-  loading ??= new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = `${base}/kuromoji.js`;
-    script.onload = () => window.kuromoji.builder({ dicPath: `${base}/dict` })
-      .build((error, tokenizer) => (error ? reject(new Error('日文字典下載失敗，請檢查網路後再試一次。')) : resolve(tokenizer)));
-    script.onerror = () => reject(new Error('日文字典下載失敗，請檢查網路後再試一次。'));
-    document.head.append(script);
-  }).catch((error) => { loading = null; throw error; });
-  return loading;
+/** 讀音 → { mishear, roman } */
+export function render(parts) {
+  const make = (convert) => parts.map((p) => (typeof p === 'string' ? p : p.map((w) => w.surface ?? convert(w)).join(' '))).join('');
+  return { mishear: make(kanaToMishear), roman: make(kanaToRoman) };
 }
+
+export const readJapanese = (text, tokenizer) => render(parse(text, tokenizer));
