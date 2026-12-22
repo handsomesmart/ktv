@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>空耳讀音測試</title>
+<link rel="stylesheet" href="css/style.css">
+<style>
+  html, body { height: auto; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 120px; display: grid; gap: 28px; }
+  section { display: grid; gap: 10px; }
+  .try { display: grid; gap: 6px; padding: 14px; border-radius: 12px; background: var(--surface); }
+  .try input { width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); font-size: 1rem; }
+  .out { font-size: 1.375rem; font-weight: 600; min-height: 1.5em; overflow-wrap: anywhere; }
+  ul { list-style: none; display: grid; gap: 6px; }
+  li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) auto auto; gap: 4px 10px; align-items: center; padding: 8px 8px 8px 14px; border-radius: 12px; background: var(--surface); }
+  li.odd { outline: 2px solid var(--warn); outline-offset: -2px; }
+  li strong { font-size: 1.125rem; }
+  .odd .mark { background: var(--warn); color: var(--bg); }
+  .mark { padding: 0 10px; font-size: .875rem; }
+  .report { position: fixed; inset: auto 0 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--surface-2); display: flex; gap: 12px; align-items: center; justify-content: center; }
+  .report .btn { background: var(--text); color: var(--bg); }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <h1>空耳讀音測試</h1>
+    <p>照著大字唸唸看，像不像原文的發音？覺得怪的按「怪怪的」，最後按下面的「複製清單」，貼到對話裡給我。</p>
+    <p class="muted" id="voiceNote"></p>
+  </section>
+  <section class="try">
+    <label for="input">自己試一句（韓文或日文）</label>
+    <input id="input" autocomplete="off" placeholder="例如：보고 싶었어 或 また明日">
+    <p class="out" id="outMishear"></p>
+    <p class="muted" id="outRoman"></p>
+  </section>
+  <section><h2>韓文</h2><ul id="korean"></ul></section>
+  <section><h2>日文</h2><p class="muted" id="status" role="status">正在載入日文字典，第一次約 18 MB…</p><ul id="japanese"></ul></section>
+</main>
+<div class="report" id="report" hidden><span id="count"></span><button type="button" class="btn" id="copy">複製清單</button></div>
+<script type="module">
+import { $, el } from './js/dom.js';
+import { KOREAN, JAPANESE } from './js/mishear/samples.js';
+import { koreanToMishear, koreanToRoman } from './js/mishear/korean.js';
+import { readJapanese, loadTokenizer } from './js/mishear/japanese.js';
+
+const odd = new Map();
+let tokenizer = null;
+const voices = () => window.speechSynthesis?.getVoices() ?? [];
+const voiceOf = (lang) => voices().find((v) => v.lang.replace('_', '-').startsWith(lang));
+
+function speak(text, lang) {
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang === 'ko' ? 'ko-KR' : 'ja-JP';
+  u.voice = voiceOf(lang);
+  u.rate = 0.8;
+  speechSynthesis.speak(u);
+}
+
+function row([text, meaning], { mishear, roman }, lang) {
+  const listen = el('button', { type: 'button', className: 'btn listen', textContent: '聽', 'aria-label': `聽「${text}」的原音`, 'data-lang': lang });
+  listen.onclick = () => speak(text, lang);
+  const mark = el('button', { type: 'button', className: 'btn mark', textContent: '怪怪的', 'aria-pressed': 'false' });
+  const li = el('li', {},
+    el('div', {}, el('strong', { lang, textContent: text }), el('div', { className: 'muted', textContent: meaning })),
+    el('div', {}, el('strong', { textContent: mishear }), el('div', { className: 'muted', textContent: roman })), listen, mark);
+  mark.onclick = () => {
+    if (odd.has(text)) odd.delete(text); else odd.set(text, mishear);
+    li.classList.toggle('odd', odd.has(text));
+    mark.setAttribute('aria-pressed', String(odd.has(text)));
+    $('report').hidden = !odd.size;
+    $('count').textContent = `標了 ${odd.size} 個`;
+    $('copy').textContent = '複製清單';
+  };
+  return li;
+}
+
+$('copy').onclick = async () => {
+  const text = ['這些空耳怪怪的：', ...[...odd].map(([a, b]) => `${a} → ${b}`)].join('\n');
+  try { await navigator.clipboard.writeText(text); $('copy').textContent = '已複製'; } catch { prompt('請複製這段文字', text); }
+};
+
+function convert() {
+  const text = $('input').value;
+  const isKorean = /[가-힣]/.test(text);
+  if (!isKorean && !tokenizer && text) { $('outMishear').textContent = ''; $('outRoman').textContent = '日文字典還沒載入完成。'; return; }
+  const r = isKorean || !text ? { mishear: koreanToMishear(text), roman: koreanToRoman(text) } : readJapanese(text, tokenizer);
+  $('outMishear').textContent = r.mishear;
+  $('outRoman').textContent = r.roman;
+}
+$('input').oninput = convert;
+
+function showVoices() {
+  for (const b of document.querySelectorAll('.listen')) b.hidden = !voiceOf(b.dataset.lang);
+  const missing = [['ko', '韓文'], ['ja', '日文']].filter(([l]) => !voiceOf(l)).map(([, n]) => n);
+  $('voiceNote').textContent = missing.length ? `這個瀏覽器沒有${missing.join('和')}語音，所以沒有「聽」按鈕。想聽原音，可以把這個網址貼到電腦的 Edge 打開。` : '按「聽」可以聽電腦唸的原音來比較。';
+}
+window.speechSynthesis?.addEventListener('voiceschanged', showVoices);
+
+$('korean').append(...KOREAN.map((w) => row(w, { mishear: koreanToMishear(w[0]), roman: koreanToRoman(w[0]) }, 'ko')));
+showVoices();
+try {
+  tokenizer = await loadTokenizer();
+  $('japanese').append(...JAPANESE.map((w) => row(w, readJapanese(w[0], tokenizer), 'ja')));
+  $('status').hidden = true;
+  showVoices();
+  convert();
+} catch (error) {
+  $('status').textContent = error.message;
+}
+</script>
+</body>
+</html>
