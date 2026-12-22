@@ -1,8 +1,7 @@
 // 和 YouTube Data API 溝通，並把各種錯誤分類成畫面看得懂的 kind。
-import { decodeEntities, parseDuration } from './util.js';
+import { decodeEntities, parseDuration, thumbOf } from './util.js';
 
 const API = 'https://www.googleapis.com/youtube/v3/';
-const thumbOf = (id) => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
 
 export class ApiError extends Error {
   constructor(kind, detail = '') {
@@ -103,4 +102,32 @@ export async function getVideoByLink(id, key, fetchFn = fetch) {
 /** 檢查金鑰能不能用。查影片用的是另一個額度，不會扣搜尋次數。 */
 export async function checkKey(key, fetchFn = fetch) {
   await callApi('videos', { part: 'id', id: 'M7lc1UVf-VE' }, key, fetchFn);
+}
+
+/**
+ * 重新查一批影片的資料，回傳 Map：id → {title, channel, duration}，下架的是 null。
+ * 連不上或額度用完會丟出錯誤，這樣才不會把好的歌誤標成下架。
+ */
+export async function refreshVideos(ids, key, fetchFn = fetch) {
+  const result = new Map(ids.map((id) => [id, null]));
+  if (key) {
+    for (let i = 0; i < ids.length; i += 50) {
+      const { items = [] } = await listVideos(ids.slice(i, i + 50), key, fetchFn);
+      for (const v of items) {
+        result.set(v.id, {
+          title: v.snippet.title, channel: v.snippet.channelTitle ?? '', duration: parseDuration(v.contentDetails?.duration),
+        });
+      }
+    }
+    return result;
+  }
+  for (const id of ids) {
+    try {
+      const { title, channel, duration } = await getVideoByLink(id, '', fetchFn);
+      result.set(id, { title, channel, duration });
+    } catch (error) {
+      if (!['notFound', 'notEmbeddable'].includes(error.kind)) throw error;
+    }
+  }
+  return result;
 }

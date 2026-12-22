@@ -8,6 +8,9 @@
 <meta name="theme-color" content="#17141F">
 <title>我的 KTV</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2317141F'/%3E%3Cpath d='M12 8l12 8-12 8z' fill='%23F0997B'/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-title" content="KTV">
 <link rel="stylesheet" href="css/style.css">
 <script type="module" src="js/main.js"></script>
 </head>
@@ -21,6 +24,9 @@
   <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20S4 15 4 9.3A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 8 2.3C20 15 12 20 12 20z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.5"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h14"/></symbol>
 </svg>
 
 <main class="app" id="app">
@@ -31,8 +37,11 @@
     </div>
     <div class="info">
       <div class="now">
-        <h1 id="nowTitle">還沒有歌</h1>
-        <p id="nowChannel"></p>
+        <div class="now-text">
+          <h1 id="nowTitle">還沒有歌</h1>
+          <p id="nowChannel"></p>
+        </div>
+        <button type="button" class="icon-btn" id="favorite" aria-pressed="false" aria-label="收藏這首歌" hidden><svg><use href="#i-heart"/></svg></button>
       </div>
       <div class="notice" id="notice" role="alert" hidden>
         <p id="noticeText"></p>
@@ -67,12 +76,21 @@
         </fieldset>
       </form>
 
-      <p class="idle-hint">輸入歌名後按搜尋，或直接貼上 YouTube 連結加入待播。</p>
+      <div class="sheet-favorites">
+        <h2 id="sheetFavTitle">收藏</h2>
+        <p class="muted" id="sheetFavEmpty">還沒有收藏。播歌時按歌名旁邊的愛心，常唱的歌就會出現在這裡。</p>
+        <ul class="songs" id="sheetFavList"></ul>
+      </div>
 
       <div class="results" id="results">
         <div class="panel-head">
           <p id="resultsInfo" role="status"></p>
           <button type="button" class="btn" id="closeResults">關閉結果</button>
+        </div>
+        <div id="favResults" hidden>
+          <h3 class="group">收藏裡的歌</h3>
+          <ul class="songs" id="favResultList"></ul>
+          <h3 class="group" id="ytGroup">YouTube</h3>
         </div>
         <ul class="songs" id="resultList"></ul>
       </div>
@@ -105,16 +123,31 @@
             <li>儲存後複製金鑰，貼到上面的欄位。</li>
           </ol>
         </details>
+        <section class="backup">
+          <h3>備份收藏</h3>
+          <p class="muted">把收藏存成檔案，再到另一台裝置匯入。檔案不包含金鑰。匯入時會合併，不會刪掉原本的收藏。</p>
+          <div class="row">
+            <button type="button" class="btn" id="exportFav">匯出收藏</button>
+            <button type="button" class="btn" id="importFav">匯入收藏</button>
+            <input type="file" id="importFile" accept=".json,application/json" hidden>
+          </div>
+          <p id="backupMessage" role="status"></p>
+        </section>
       </div>
     </div>
 
     <div class="tabs-view" id="tabsView">
       <div class="tabs" role="tablist">
         <button type="button" role="tab" id="tabQueue" aria-selected="true" aria-controls="panelQueue">待播<span id="queueCount"></span></button>
+        <button type="button" role="tab" id="tabFavorites" class="desktop-only" aria-selected="false" aria-controls="panelFavorites" tabindex="-1">收藏<span id="favCount"></span></button>
       </div>
       <div class="tab-panel" role="tabpanel" id="panelQueue" aria-labelledby="tabQueue">
         <p class="empty" id="queueEmpty">搜尋歌名，點第一首歌</p>
         <ol class="songs" id="queueList"></ol>
+      </div>
+      <div class="tab-panel" role="tabpanel" id="panelFavorites" aria-labelledby="tabFavorites" hidden>
+        <p class="empty" id="favEmpty">還沒有收藏。播歌時按歌名旁邊的愛心，就會出現在這裡。</p>
+        <ul class="songs" id="favList"></ul>
       </div>
     </div>
   </section>

@@ -80,3 +80,21 @@ const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'" 
 export function decodeEntities(text) {
   return text.replace(/&(amp|lt|gt|quot|apos|#39);/g, (_, name) => ENTITIES[name]);
 }
+
+export const thumbOf = (id) => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+export const isVideoId = (id) => typeof id === 'string' && VIDEO_ID.test(id);
+
+/** 存檔或匯入的文字：不是文字就當空的，太長就截短 */
+export const cleanText = (value) => (typeof value === 'string' ? value.trim().slice(0, 200) : '');
+
+/** 只留下需要的欄位。不是有效的歌就回傳 null */
+export function cleanSong(raw) {
+  if (!isVideoId(raw?.id)) return null;
+  return {
+    id: raw.id,
+    title: cleanText(raw.title) || 'YouTube 影片',
+    channel: cleanText(raw.channel),
+    duration: Number.isFinite(raw.duration) && raw.duration >= 0 ? raw.duration : null,
+    at: Number.isFinite(raw.at) ? raw.at : 0, // 這份影片資料是什麼時候查的
+  };
+}

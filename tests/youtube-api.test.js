@@ -61,3 +61,18 @@ test('檢查金鑰不占用搜尋次數', async () => {
   const { f, calls } = mock(json({ items: [] })); await checkKey('k', f);
   assert.equal(calls[0].url.pathname, '/youtube/v3/videos');
 });
+
+import { refreshVideos } from '../js/youtube-api.js';
+const vid = (id) => ({ id, snippet: { title: 'T' + id, channelTitle: 'C' }, contentDetails: { duration: 'PT1M' }, status: {} });
+test('更新影片資料：每 50 首查一次，查不到的回傳 null', async () => {
+  const all = Array.from({ length: 60 }, (_, i) => String(i).padStart(11, '0'));
+  const { f, calls } = mock(json({ items: all.slice(1, 50).map(vid) }), json({ items: all.slice(50).map(vid) }));
+  const r = await refreshVideos(all, 'k', f);
+  assert.equal(calls.length, 2); assert.equal(r.size, 60); assert.equal(r.get(all[0]), null); assert.equal(r.get(all[1]).duration, 60);
+});
+test('沒有金鑰時逐首查；連不上就整批放棄，不誤標成下架', async () => {
+  const a = mock(json({ title: 'T', author_name: 'C' }), new Response('', { status: 404 }));
+  const r = await refreshVideos(['aaaaaaaaaaa', 'bbbbbbbbbbb'], '', a.f);
+  assert.equal(r.get('aaaaaaaaaaa').title, 'T'); assert.equal(r.get('bbbbbbbbbbb'), null);
+  await assert.rejects(refreshVideos(['aaaaaaaaaaa'], '', mock(new TypeError('x')).f), kind('network'));
+});

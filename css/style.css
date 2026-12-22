@@ -48,7 +48,9 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .app:not(.has-song) .video iframe { visibility: hidden; }
 
 .info { display: grid; gap: 12px; padding: 12px 16px; }
-.now { min-width: 0; }
+.now { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.now-text { min-width: 0; }
+#favorite[aria-pressed="true"] svg { fill: currentColor; }
 .now h1 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .now p { color: var(--muted); font-size: .875rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .controls { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
@@ -61,7 +63,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .sheet-head, .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .search { display: grid; gap: 10px; }
 .search-row { display: flex; gap: 8px; }
-input[type="search"], input[type="password"], #keyInput { flex: 1; width: 100%; min-width: 0; height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+input[type="search"], input[type="password"], #keyInput, .edit input { flex: 1; width: 100%; min-width: 0; height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 input::placeholder { color: var(--muted); opacity: 1; }
 .modes { display: flex; gap: 4px; margin: 0; padding: 4px; border: 0; border-radius: 12px; background: var(--surface); }
 .modes label { flex: 1; position: relative; cursor: pointer; }
@@ -70,13 +72,14 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .modes input:checked + span { background: var(--surface-2); color: var(--text); font-weight: 600; }
 .modes input:focus-visible + span { outline: 2px solid var(--text); }
 
-.idle-hint { color: var(--muted); font-size: .875rem; }
+.sheet-favorites { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.sheet-favorites .muted { margin-top: 8px; }
 .picker .results, .picker .settings { display: none; }
 .picker[data-view="results"] .results, .picker[data-view="settings"] .settings { display: block; }
-.picker:not([data-view="idle"]) .idle-hint { display: none; }
+.picker:not([data-view="idle"]) .sheet-favorites { display: none; }
 .panel-head { position: sticky; top: 0; z-index: 1; padding: 8px 0; background: var(--bg); }
 #resultsInfo { font-size: .875rem; color: var(--muted); overflow-wrap: anywhere; }
-#resultsInfo.warn, #keyMessage.warn { color: var(--warn); }
+#resultsInfo.warn, #keyMessage.warn, #backupMessage.warn { color: var(--warn); }
 .results, .settings, .tab-panel { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
 
 /* 歌曲列表 */
@@ -89,6 +92,20 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .song .channel { color: var(--muted); font-size: .8125rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .song .actions { display: flex; gap: 6px; }
 .song .actions .btn { padding: 0 10px; min-width: 52px; }
+
+.song .note { color: var(--warn); font-size: .8125rem; }
+.song .menu { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.song .menu .btn { flex: 1; }
+.group { margin: 12px 0 0; font-size: .875rem; color: var(--muted); }
+.handle { background: none; cursor: grab; touch-action: none; }
+.reordering { user-select: none; -webkit-user-select: none; }
+.reordering .song { transition: transform .15s; }
+.reordering .dragging { position: relative; z-index: 2; transition: none; background: var(--surface); border-radius: 10px; }
+.reordering .handle { cursor: grabbing; }
+.edit { display: grid; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--surface-2); }
+.edit label { display: grid; gap: 4px; font-size: .875rem; color: var(--muted); }
+.edit input { font-size: 1rem; color: var(--text); }
+.edit .row { display: flex; gap: 8px; }
 
 /* 分頁 */
 .tabs-view { display: flex; flex-direction: column; min-height: 0; }
@@ -108,11 +125,13 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .settings ol { padding-left: 1.4em; display: grid; gap: 10px; }
 .settings code { display: block; margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: var(--surface); overflow-wrap: anywhere; user-select: all; }
 
+.backup { display: grid; gap: 10px; padding: 16px 0 24px; border-top: 1px solid var(--surface-2); }
+.backup h3 { margin: 0; font-size: 1rem; }
+
 /* ── 手機直向（預設） ── */
 .app { display: flex; flex-direction: column; height: 100dvh; }
 .stage { flex: none; }
 .side { display: contents; }
-.desktop-only { display: none; }
 .tabs-view { flex: 1; padding: 0 16px; }
 .bottom-bar { flex: none; padding: 10px 16px; border-top: 1px solid var(--surface-2); background: var(--bg); }
 .bottom-bar .big { width: 100%; }
@@ -121,9 +140,12 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .picker-open .picker { visibility: visible; transform: none; transition: transform .25s ease-out; }
 .picker .results, .picker .settings { flex: 1; }
 
+@media (max-width: 899.98px), (max-height: 499.98px) {
+  .desktop-only { display: none !important; }
+}
 @media (max-width: 599px) {
   .song { grid-template-columns: 104px minmax(0, 1fr) auto; }
-  .song .actions { flex-direction: column; }
+  .results .song .actions { flex-direction: column; }
 }
 
 /* ── 手機橫向：影片放到最大，其他往下捲 ── */
@@ -149,8 +171,8 @@ input::placeholder { color: var(--muted); opacity: 1; }
   .info { padding: 16px 0 4px; gap: 16px; }
   .now h1 { font-size: 1.375rem; }
   .big { min-height: 60px; }
-  .desktop-only { display: flex; }
-  .bottom-bar, .sheet-head, .idle-hint { display: none; }
+  .mobile-only { display: none !important; }
+  .bottom-bar, .sheet-head, .sheet-favorites { display: none; }
   .side { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
   .picker, .picker-open .picker { position: static; visibility: visible; transform: none; transition: none; padding: 0; flex: none; min-height: 0; }
   .picker:not([data-view="idle"]) { flex: 1; }

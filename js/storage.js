@@ -2,6 +2,7 @@
 import { normalizeKeyword, pacificDay } from './util.js';
 
 const KEY = 'ktv.apiKey';
+const QUEUE = 'ktv.queue';
 const CACHE = 'ktv.searchCache';
 
 export function createStorage(store, today = pacificDay) {
@@ -37,6 +38,10 @@ export function createStorage(store, today = pacificDay) {
       c.entries[cacheKey(mode, keyword)] = results;
       write(CACHE, JSON.stringify(c));
     },
+    loadQueue() {
+      try { return JSON.parse(store.getItem(QUEUE)); } catch { return null; }
+    },
+    saveQueue: (queue) => write(QUEUE, JSON.stringify(queue)),
     searchCount: () => readCache().count,
   };
 }

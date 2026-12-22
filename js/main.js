@@ -1,29 +1,27 @@
-import { looksLikeUrl, parseYouTubeLink, buildQuery, formatDuration, msUntilPacificMidnight } from './util.js';
-import { emptyQueue, addSong, insertNext, advance, markIdle } from './queue.js';
+import { looksLikeUrl, parseYouTubeLink, buildQuery, cleanSong } from './util.js';
+import * as Queue from './queue.js';
 import { createStorage } from './storage.js';
-import { searchVideos, getVideoByLink, checkKey } from './youtube-api.js';
+import { createFavorites, STALE_MS } from './favorites.js';
+import { searchVideos, getVideoByLink, checkKey, refreshVideos } from './youtube-api.js';
 import { createPlayer } from './player.js';
+import { enableReorder } from './reorder.js';
+import { saveFile } from './backup.js';
+import { apiErrorText, playErrorText } from './messages.js';
+import { songRow, button, pickButton, confirmButton } from './song-row.js';
+import { $, el, icon } from './dom.js';
 
-const $ = (id) => document.getElementById(id);
 const app = $('app');
 const picker = $('picker');
 const storage = createStorage(window.localStorage);
+const favorites = createFavorites(window.localStorage);
+const desktop = matchMedia('(min-width: 900px) and (min-height: 500px)');
 
-let queue = emptyQueue();
+let queue = Queue.restoreQueue(storage.loadQueue());
 let playing = false;
 let busy = false; // 搜尋中，避免連按浪費次數
+let editing = null; // 正在改名的收藏
 
 // ── 播放 ──────────────────────────────────────────
-
-const PLAY_ERRORS = {
-  2: '這個影片的編號不正確，沒辦法播放。',
-  5: '播放器播不了這部影片。',
-  100: '這部影片已經被刪除或設為私人。',
-  101: '這部影片不開放在其他網站播放，或是已經下架。',
-  150: '這部影片不開放在其他網站播放，或是已經下架。',
-  153: 'YouTube 認不出這個網頁的來源。請用 http://localhost:5173 或正式網址開啟，不要直接開 HTML 檔。',
-  api: '載入不了 YouTube 播放器，請檢查網路後再點一次歌。',
-};
 
 const player = createPlayer('player', {
   playing(isPlaying) {
@@ -33,14 +31,13 @@ const player = createPlayer('player', {
   },
   ended() {
     if (queue.upcoming.length) next();
-    else queue = markIdle(queue);
+    else setQueue(Queue.markIdle(queue));
   },
   error(code) {
     playing = false;
-    queue = markIdle(queue);
-    const text = PLAY_ERRORS[code] ?? `這部影片播不了（錯誤 ${code}）。`;
+    setQueue(Queue.markIdle(queue));
+    const text = playErrorText(code);
     showNotice(queue.upcoming.length ? text : `${text}請再點一首。`, true);
-    renderNow();
   },
   blocked() {
     showNotice('瀏覽器擋住了自動播放，請按「播放」。');
@@ -50,6 +47,7 @@ const player = createPlayer('player', {
 function setQueue(nextQueue) {
   const changed = nextQueue.current?.uid !== queue.current?.uid;
   queue = nextQueue;
+  storage.saveQueue(queue);
   if (changed) {
     playing = false;
     hideNotice();
@@ -60,7 +58,8 @@ function setQueue(nextQueue) {
   renderQueue();
 }
 
-const next = () => setQueue(advance(queue));
+const next = () => setQueue(Queue.advance(queue));
+const pick = (song, how) => setQueue(how(queue, cleanSong({ ...song, at: song.at ?? Date.now() })));
 
 function showNotice(text, canSkip = false) {
   $('noticeText').textContent = text;
@@ -71,12 +70,15 @@ function hideNotice() { $('notice').hidden = true; }
 
 function renderNow() {
   const song = queue.current;
+  const label = song && favorites.label(song);
   app.classList.toggle('has-song', Boolean(song));
-  $('nowTitle').textContent = song?.title ?? '還沒有歌';
-  $('nowChannel').textContent = song?.channel ?? '';
+  $('nowTitle').textContent = label?.title ?? '還沒有歌';
+  $('nowChannel').textContent = label?.artist ?? '';
   for (const id of ['restart', 'toggle', 'skip']) $(id).disabled = !song;
   $('toggleText').textContent = playing ? '暫停' : '播放';
   $('toggleIcon').setAttribute('href', playing ? '#i-pause' : '#i-play');
+  $('favorite').hidden = !song;
+  $('favorite').setAttribute('aria-pressed', String(Boolean(song && favorites.has(song.id))));
 }
 
 $('toggle').onclick = () => (playing ? player.pause() : player.play());
@@ -90,107 +92,205 @@ $('expand').onclick = () => {
   $('expandIcon').setAttribute('href', on ? '#i-shrink' : '#i-expand');
 };
 
-// ── 歌曲列表 ──────────────────────────────────────
+// ── 待播 ──────────────────────────────────────────
 
-function el(tag, props = {}, ...children) {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
+const reorder = enableReorder($('queueList'), (key, index) => setQueue(Queue.moveTo(queue, Number(key), index)));
 
-function songRow(song, ...actions) {
-  const thumb = el('div', { className: 'thumb' }, el('img', { src: song.thumb, alt: '', loading: 'lazy' }));
-  const length = formatDuration(song.duration);
-  if (length) thumb.append(el('span', { textContent: length }));
-  const text = el('div', {},
-    el('h3', { textContent: song.title, title: song.title }),
-    el('p', { className: 'channel', textContent: song.channel }));
-  const row = el('li', { className: 'song' }, thumb, text);
-  if (actions.length) row.append(el('div', { className: 'actions' }, ...actions));
-  return row;
-}
-
-function pickButton(label, name, song, apply) {
-  const button = el('button', { type: 'button', className: 'btn', textContent: label });
-  button.setAttribute('aria-label', `${name}：${song.title}`);
-  let timer;
-  button.onclick = () => {
-    setQueue(apply(queue, song));
-    button.textContent = '✓';
-    clearTimeout(timer);
-    timer = setTimeout(() => { button.textContent = label; }, 1200);
+function queueRow(song, index) {
+  const { title, artist } = favorites.label(song);
+  const actions = (className) => {
+    const jump = button('插播', `插播到下一首：${title}`, () => setQueue(Queue.moveToFront(queue, song.uid)), className);
+    jump.disabled = index === 0; // 已經是下一首
+    return [jump, button('刪除', `從待播刪除：${title}`, () => setQueue(Queue.removeSong(queue, song.uid)), className)];
   };
-  return button;
+  const handle = el('button', { type: 'button', className: 'icon-btn handle', 'aria-label': `調整順序：${title}，拖曳或按上下鍵` }, icon('grip'));
+  return songRow({
+    song: { ...song, title, artist }, key: String(song.uid),
+    actions: [...actions('desktop-only'), handle], menu: actions(''), menuClass: 'mobile-only',
+  });
 }
 
 function renderQueue() {
+  reorder.cancel();
   const songs = queue.upcoming;
   $('queueCount').textContent = songs.length ? ` ${songs.length}` : '';
   $('queueEmpty').hidden = songs.length > 0;
   $('queueEmpty').textContent = queue.current ? '後面沒有歌了，再點一首吧' : '搜尋歌名，點第一首歌';
-  $('queueList').replaceChildren(...songs.map((s) => songRow(s)));
+  $('queueList').replaceChildren(...songs.map(queueRow));
 }
+
+// ── 收藏 ──────────────────────────────────────────
+
+const STORAGE_FULL = '瀏覽器沒有空間存收藏了，這次的修改沒有存到。';
+
+/** 改收藏的動作都走這裡：存檔失敗要說，成功就更新畫面 */
+function changeFavorites(saved) {
+  if (!saved) showNotice(STORAGE_FULL);
+  renderFavorites();
+  renderNow();
+  renderQueue();
+}
+
+$('favorite').onclick = () => {
+  const song = queue.current;
+  if (favorites.has(song.id)) return changeFavorites(favorites.remove(song.id));
+  navigator.storage?.persist?.().catch(() => {}); // 請瀏覽器盡量不要自動清掉資料
+  changeFavorites(favorites.add(song));
+};
+
+function editForm(fav) {
+  const { title, artist } = favorites.label(fav);
+  const name = el('input', { value: title, maxLength: 200, autocomplete: 'off' });
+  const singer = el('input', { value: artist, maxLength: 200, autocomplete: 'off' });
+  const stop = () => { editing = null; };
+  const form = el('form', { className: 'edit' },
+    el('label', {}, '歌名', name),
+    el('label', {}, '歌手', singer),
+    el('div', { className: 'row' },
+      el('button', { type: 'submit', className: 'btn', textContent: '儲存' }),
+      button('取消', '取消修改', () => { stop(); renderFavorites(); })));
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    stop();
+    changeFavorites(favorites.update(fav.id, { name: name.value, artist: singer.value }));
+  };
+  return el('li', { 'data-key': fav.id }, form);
+}
+
+function favoriteRow(fav) {
+  if (editing === fav.id) return editForm(fav);
+  const { title, artist } = favorites.label(fav);
+  const song = favorites.toSong(fav);
+  const insert = (className) => pickButton('插播', `插播到下一首：${title}`, () => pick(song, Queue.insertNext), className);
+  return songRow({
+    song: { ...song, title, artist, note: fav.video.gone ? '影片可能已經下架' : '' }, key: `fav-${fav.id}`,
+    actions: [pickButton('＋', `加入待播：${title}`, () => pick(song, Queue.addSong)), insert('desktop-only')],
+    menu: [
+      insert('mobile-only'),
+      button('編輯', `編輯歌名和歌手：${title}`, (event) => {
+        const list = event.target.closest('ul');
+        editing = fav.id;
+        renderFavorites();
+        list.querySelector('.edit input')?.focus();
+      }),
+      confirmButton('刪除', '再按一次刪除', `刪除收藏：${title}`, () => changeFavorites(favorites.remove(fav.id))),
+    ],
+  });
+}
+
+function renderFavorites() {
+  const list = favorites.list();
+  const count = list.length ? ` ${list.length}` : '';
+  $('favCount').textContent = count;
+  $('sheetFavTitle').textContent = `收藏${count}`;
+  for (const id of ['favEmpty', 'sheetFavEmpty']) $(id).hidden = list.length > 0;
+  // 電腦在分頁、手機在點歌面板，各放一份，由 CSS 決定顯示哪一份
+  for (const id of ['favList', 'sheetFavList']) $(id).replaceChildren(...list.map(favoriteRow));
+  $('exportFav').disabled = !list.length;
+}
+
+// 另一個分頁改了收藏，這裡也跟著更新
+window.addEventListener('storage', (event) => {
+  if (event.key === 'ktv.favorites' && !editing) changeFavorites(true);
+});
+
+/** YouTube 規定影片資料不能存超過 30 天，所以快到期就重新查 */
+async function refreshOldVideos() {
+  const queued = [queue.current, ...queue.upcoming].filter((s) => s && Date.now() - s.at > STALE_MS).map((s) => s.id);
+  const ids = [...new Set([...favorites.staleIds(), ...queued])];
+  if (!ids.length) return;
+  try {
+    const info = await refreshVideos(ids, storage.getKey());
+    favorites.applyVideoInfo(info);
+    const update = (s) => (s && info.has(s.id) ? { ...s, ...info.get(s.id), duration: info.get(s.id)?.duration ?? s.duration, at: Date.now() } : s);
+    queue = { ...queue, current: update(queue.current), upcoming: queue.upcoming.map(update) };
+    storage.saveQueue(queue);
+    if (!editing) changeFavorites(true);
+  } catch { /* 沒網路或額度用完，下次打開再試 */ }
+}
+
+// ── 分頁 ──────────────────────────────────────────
+
+const TABS = { queue: ['tabQueue', 'panelQueue'], favorites: ['tabFavorites', 'panelFavorites'] };
+
+function selectTab(name) {
+  for (const [key, [tab, panel]] of Object.entries(TABS)) {
+    const on = key === name;
+    $(tab).setAttribute('aria-selected', String(on));
+    $(tab).tabIndex = on ? 0 : -1;
+    $(panel).hidden = !on;
+  }
+}
+for (const [key, [tab]] of Object.entries(TABS)) $(tab).onclick = () => selectTab(key);
+$('tabQueue').parentElement.onkeydown = (event) => {
+  if (!['ArrowLeft', 'ArrowRight'].includes(event.key) || !desktop.matches) return;
+  const name = $('tabQueue').getAttribute('aria-selected') === 'true' ? 'favorites' : 'queue';
+  selectTab(name);
+  $(TABS[name][0]).focus();
+};
+// 手機版沒有收藏分頁，視窗變窄時回到待播
+desktop.onchange = () => { if (!desktop.matches) selectTab('queue'); };
 
 // ── 搜尋 ──────────────────────────────────────────
 
 const setView = (view) => { picker.dataset.view = view; };
 
-function resetTime() {
-  const at = new Date(Date.now() + msUntilPacificMidnight());
-  const day = at.toDateString() === new Date().toDateString() ? '今天' : '明天';
-  return `${day}${at.toLocaleTimeString('zh-TW', { hour: 'numeric', minute: '2-digit' })}`;
+function resultRow(song) {
+  const { title, artist } = favorites.label(song);
+  return songRow({
+    song: { ...song, title, artist },
+    actions: [
+      pickButton('＋', `加入待播：${title}`, () => pick(song, Queue.addSong)),
+      pickButton('插播', `插播到下一首：${title}`, () => pick(song, Queue.insertNext)),
+    ],
+  });
 }
 
-function errorText(error) {
-  switch (error.kind) {
-    case 'quota': return `今天的 100 次搜尋用完了，${resetTime()}恢復。今天搜過的關鍵字還能用，也可以直接貼 YouTube 連結。`;
-    case 'tooFast': return '搜尋太頻繁了，請等一分鐘再試。';
-    case 'badKey': return '金鑰不正確，請到設定重新貼一次。';
-    case 'referrer': return `金鑰的網站限制沒有包含這個網址（${location.origin}）。請到 Google Cloud 加入，等幾分鐘再試。`;
-    case 'apiBlocked': return '金鑰的 API 限制沒有包含 YouTube Data API v3，請到 Google Cloud 勾選。';
-    case 'apiDisabled': return '這個 Google Cloud 專案還沒啟用 YouTube Data API v3。剛啟用的話，請等幾分鐘再試。';
-    case 'network': return '連不上 YouTube，請檢查網路後再試。';
-    case 'notFound': return '找不到這部影片，可能已經刪除或設為私人。';
-    case 'notEmbeddable': return '這部影片的擁有者不開放在其他網站播放，請換一部。';
-    default: return `YouTube 回報錯誤，請稍後再試。${error.kind ? `（${error.message}）` : ''}`;
-  }
-}
-
-function showResults(text, songs = [], warn = false) {
+function showResults(text, { songs = [], favs = [], warn = false } = {}) {
   $('resultsInfo').textContent = text;
   $('resultsInfo').classList.toggle('warn', warn);
-  $('resultList').replaceChildren(...songs.map((s) => songRow(s,
-    pickButton('＋', '加入待播', s, addSong),
-    pickButton('插播', '插播到下一首', s, insertNext))));
+  $('favResults').hidden = !favs.length;
+  const others = songs.filter((s) => !favs.some((f) => f.id === s.id)); // 上面列過的不重複列
+  $('ytGroup').hidden = !others.length;
+  $('favResultList').replaceChildren(...favs.map((f) => resultRow(favorites.toSong(f))));
+  $('resultList').replaceChildren(...others.map(resultRow));
   $('results').scrollTop = 0;
   setView('results');
 }
 
 async function addByLink(text) {
   const id = parseYouTubeLink(text);
-  if (!id) return showResults('這不是 YouTube 影片的連結，請貼上單一影片的網址。', [], true);
+  if (!id) return showResults('這不是 YouTube 影片的連結，請貼上單一影片的網址。', { warn: true });
   showResults('正在讀取影片…');
   const song = await getVideoByLink(id, storage.getKey());
-  const startsNow = !queue.current || (queue.idle && !queue.upcoming.length);
-  setQueue(addSong(queue, song));
+  const before = queue.current?.uid;
+  pick(song, Queue.addSong);
   $('searchInput').value = '';
-  showResults(startsNow ? `開始播放：${song.title}` : `已加入待播：${song.title}`);
+  showResults(`${queue.current.uid === before ? '已加入待播' : '開始播放'}：${song.title}`);
 }
 
 async function searchByKeyword(keyword) {
   const mode = new FormData($('searchForm')).get('mode');
+  const favs = favorites.search(keyword); // 收藏不用連網路，先列出來
   const cached = storage.getCached(mode, keyword);
   if (cached) {
-    return showResults(cached.length ? `「${keyword}」找到 ${cached.length} 筆。今天搜過，這次沒有用掉次數。` : `「${keyword}」今天搜過，沒有結果。`, cached);
+    const text = cached.length ? `「${keyword}」找到 ${cached.length} 筆。今天搜過，這次沒有用掉次數。` : `「${keyword}」今天搜過，沒有結果。`;
+    return showResults(text, { songs: cached, favs });
   }
   const key = storage.getKey();
-  if (!key) return openSettings('要先輸入金鑰才能搜尋。沒有金鑰時，仍然可以貼 YouTube 連結點歌。');
-
-  showResults('搜尋中…');
-  const songs = await searchVideos(buildQuery(keyword, mode), key);
-  storage.saveSearch(mode, keyword, songs);
-  const used = `這台裝置今天搜了 ${storage.searchCount()} 次，每天上限 100 次。`;
-  showResults(songs.length ? `「${keyword}」找到 ${songs.length} 筆。${used}` : `找不到「${keyword}」，換個寫法試試。${used}`, songs);
+  if (!key) {
+    if (favs.length) return showResults('這些是收藏裡的歌。要搜尋 YouTube，請先到設定輸入金鑰。', { favs, warn: true });
+    return openSettings('要先輸入金鑰才能搜尋。沒有金鑰時，仍然可以貼 YouTube 連結點歌。');
+  }
+  showResults('搜尋中…', { favs });
+  try {
+    const songs = await searchVideos(buildQuery(keyword, mode), key);
+    storage.saveSearch(mode, keyword, songs);
+    const used = `這台裝置今天搜了 ${storage.searchCount()} 次，每天上限 100 次。`;
+    showResults(songs.length ? `「${keyword}」找到 ${songs.length} 筆。${used}` : `YouTube 找不到「${keyword}」，換個寫法試試。${used}`, { songs, favs });
+  } catch (error) {
+    showResults(apiErrorText(error), { favs, warn: true });
+  }
 }
 
 $('searchForm').onsubmit = async (event) => {
@@ -202,7 +302,7 @@ $('searchForm').onsubmit = async (event) => {
   try {
     await (looksLikeUrl(text) ? addByLink(text) : searchByKeyword(text));
   } catch (error) {
-    showResults(errorText(error), [], true);
+    showResults(apiErrorText(error), { warn: true });
   } finally {
     busy = false;
     $('searchBtn').disabled = false;
@@ -227,7 +327,8 @@ function closePicker() {
 }
 $('openPicker').onclick = () => {
   openPicker();
-  if (picker.dataset.view === 'idle') $('searchInput').focus();
+  // 有收藏時先不跳出鍵盤，免得把收藏擋住
+  if (picker.dataset.view === 'idle' && !favorites.list().length) $('searchInput').focus();
 };
 $('closePicker').onclick = closePicker;
 document.addEventListener('keydown', (event) => {
@@ -236,9 +337,9 @@ document.addEventListener('keydown', (event) => {
 
 // ── 設定 ──────────────────────────────────────────
 
-function keyMessage(text, warn = false) {
-  $('keyMessage').textContent = text;
-  $('keyMessage').classList.toggle('warn', warn);
+function say(id, text, warn = false) {
+  $(id).textContent = text;
+  $(id).classList.toggle('warn', warn);
 }
 function renderKeyState() {
   const key = storage.getKey();
@@ -247,7 +348,8 @@ function renderKeyState() {
 }
 function openSettings(message = '') {
   renderKeyState();
-  keyMessage(message);
+  say('keyMessage', message);
+  say('backupMessage', '');
   $('keyInput').value = '';
   setView('settings');
 }
@@ -257,22 +359,22 @@ $('showKey').onchange = (event) => { $('keyInput').type = event.target.checked ?
 $('removeKey').onclick = () => {
   storage.clearKey();
   renderKeyState();
-  keyMessage('已從這個瀏覽器移除金鑰。');
+  say('keyMessage', '已從這個瀏覽器移除金鑰。');
 };
 $('keyForm').onsubmit = async (event) => {
   event.preventDefault();
   const key = $('keyInput').value.trim() || storage.getKey();
-  if (!key) return keyMessage('請先貼上金鑰。', true);
-  if (!storage.setKey(key)) return keyMessage('瀏覽器不讓網頁存資料，請關閉無痕模式再試。', true);
+  if (!key) return say('keyMessage', '請先貼上金鑰。', true);
+  if (!storage.setKey(key)) return say('keyMessage', '瀏覽器不讓網頁存資料，請關閉無痕模式再試。', true);
   $('keyInput').value = '';
   renderKeyState();
-  keyMessage('檢查中…');
+  say('keyMessage', '檢查中…');
   $('saveKey').disabled = true;
   try {
     await checkKey(key);
-    keyMessage('金鑰可以用，已經存好了。關閉設定就能開始搜尋。');
+    say('keyMessage', '金鑰可以用，已經存好了。關閉設定就能開始搜尋。');
   } catch (error) {
-    keyMessage(`金鑰已存好，但檢查沒通過：${errorText(error)}`, true);
+    say('keyMessage', `金鑰已存好，但檢查沒通過：${apiErrorText(error)}`, true);
   } finally {
     $('saveKey').disabled = false;
   }
@@ -280,10 +382,35 @@ $('keyForm').onsubmit = async (event) => {
 $('originA').textContent = location.origin;
 $('originB').textContent = `${location.origin}/*`;
 
+$('exportFav').onclick = async () => {
+  const day = new Date().toLocaleDateString('sv'); // 2026-12-22 這種格式
+  const total = favorites.list().length;
+  const result = await saveFile(favorites.exportText(), `ktv-backup-${day}.json`);
+  if (result !== 'cancelled') say('backupMessage', `已匯出 ${total} 首收藏。${result === 'downloaded' ? '檔案在瀏覽器的「下載」資料夾。' : ''}`);
+};
+$('importFav').onclick = () => $('importFile').click();
+$('importFile').onchange = async (event) => {
+  const [file] = event.target.files;
+  event.target.value = ''; // 同一個檔案可以再選一次
+  if (!file) return;
+  try {
+    const { added, updated, skipped } = favorites.importText(await file.text());
+    editing = null;
+    changeFavorites(true);
+    say('backupMessage', `匯入完成：新增 ${added} 首、更新 ${updated} 首、沒有變動 ${skipped} 首。`);
+    refreshOldVideos();
+  } catch (error) {
+    say('backupMessage', error.message, true);
+  }
+};
+
 // ── 開始 ──────────────────────────────────────────
 
+if (queue.current) player.cue(queue.current.id); // 上次唱到的歌先準備好，按播放才開始
 renderNow();
 renderQueue();
+renderFavorites();
+refreshOldVideos();
 if (!storage.getKey()) {
   openSettings('第一次使用，請先貼上你的 YouTube API 金鑰。');
   openPicker();

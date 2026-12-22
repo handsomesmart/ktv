@@ -1,4 +1,4 @@
-// 包裝 YouTube IFrame Player，外面只需要知道：載入、播放、暫停、重唱、停止。
+// 包裝 YouTube IFrame Player，外面只需要知道：載入、準備好但先不播（cue）、播放、暫停、重唱、停止。
 
 const STATE = { ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3 };
 
@@ -24,6 +24,7 @@ export function createPlayer(elementId, on) {
   let ready = false;
   let wantedId = null;   // 目前應該播的影片
   let loadedId = null;   // 已經交給播放器的影片
+  let wantPlay = true;   // 載入後要不要馬上播
   let hasPlayed = false; // 避免換歌時收到上一首的「播完」
 
   function create(YT) {
@@ -33,13 +34,13 @@ export function createPlayer(elementId, on) {
       videoId: wantedId,
       width: '100%',
       height: '100%',
-      playerVars: { autoplay: 1, playsinline: 1, rel: 0, hl: 'zh-TW', origin: location.origin },
+      playerVars: { autoplay: wantPlay ? 1 : 0, playsinline: 1, rel: 0, hl: 'zh-TW', origin: location.origin },
       events: {
         onReady() {
           ready = true;
           if (!wantedId) player.stopVideo();
           else if (wantedId !== loadedId) start();
-          else player.playVideo();
+          else if (wantPlay) player.playVideo();
         },
         onStateChange({ data }) {
           if (!wantedId) return;
@@ -61,22 +62,35 @@ export function createPlayer(elementId, on) {
 
   function start() {
     loadedId = wantedId;
-    player.loadVideoById(wantedId);
+    if (wantPlay) player.loadVideoById(wantedId);
+    else player.cueVideoById(wantedId);
+  }
+
+  function build() {
+    if (player) return; // 建立中，onReady 會處理
+    api.then(create, () => {
+      on.error('api');
+      api = loadApi(); // 下次再試一次
+      api.catch(() => {});
+    });
+  }
+
+  function open(id, playNow) {
+    wantedId = id;
+    wantPlay = playNow;
+    hasPlayed = false;
+    if (ready) start();
+    else build();
   }
 
   return {
-    load(id) {
-      wantedId = id;
-      hasPlayed = false;
-      if (ready) return start();
-      if (player) return; // 建立中，onReady 會處理
-      api.then(create, () => {
-        on.error('api');
-        api = loadApi(); // 下次點歌再試一次
-        api.catch(() => {});
-      });
+    load: (id) => open(id, true),
+    cue: (id) => open(id, false),
+    play() {
+      wantPlay = true;
+      if (ready) player.playVideo();
+      else build();
     },
-    play() { if (ready) player.playVideo(); },
     pause() { if (ready) player.pauseVideo(); },
     restart() {
       if (!ready) return;
