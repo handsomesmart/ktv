@@ -81,6 +81,7 @@ export function createLyricsPanel({ root, player, store, readings, guess, onTimi
     };
 
     const row = el('div', { className: 'row' });
+    let hint = ''; // 放在歌詞最上面，跟著捲走，不佔空間
     if (synced) {
       const label = button('', '', () => shift(null), 'offset');
       const refresh = () => {
@@ -100,13 +101,13 @@ export function createLyricsPanel({ root, player, store, readings, guess, onTimi
       row.append(button('慢 0.5 秒', '歌詞慢 0.5 秒出現', () => shift(STEP)), label, button('快 0.5 秒', '歌詞快 0.5 秒出現', () => shift(-STEP)), more);
     } else {
       row.append(button(done ? '繼續對時間' : '對時間', '自己對時間，讓歌詞跟著捲動', time, 'grow'), more);
-      message ||= done ? `已對好 ${done} 句，還有 ${record.lines.length - done} 句。` : '這份歌詞沒有時間軸，不會自動捲動。';
+      hint = done ? `已對好 ${done} 句，還有 ${record.lines.length - done} 句。` : '這份歌詞沒有時間軸，不會自動捲動。';
     }
 
     const lines = record.lines.map((l, i) => el('div', { className: 'line' }, el('p', { lang: languages[i] ?? '', textContent: l.text || '♪' })));
     draw({
       top: [row, menu, ...(message ? [note(message)] : []), convertStatus],
-      main: [...lines, el('p', { className: 'muted source', textContent: `歌詞來源：${record.source || '不明'}` })],
+      main: [...(hint ? [note(hint)] : []), ...lines, el('p', { className: 'muted source', textContent: `歌詞來源：${record.source || '不明'}` })],
     });
     nodes = lines;
     body.classList.toggle('synced', done > 0);

@@ -79,7 +79,15 @@ function setQueue(nextQueue) {
 }
 
 const next = () => setQueue(Queue.advance(queue));
-const pick = (song, how) => setQueue(how(queue, cleanSong({ ...song, at: song.at ?? Date.now() })));
+function pick(song, how) {
+  const before = queue.current?.uid;
+  setQueue(how(queue, cleanSong({ ...song, at: song.at ?? Date.now() })));
+  // 點了就開始播的話，收起搜尋結果，讓歌詞露出來
+  if (queue.current?.uid !== before) {
+    setView('idle');
+    closePicker();
+  }
+}
 
 function showNotice(text, canSkip = false) {
   $('noticeText').textContent = text;
@@ -289,7 +297,8 @@ async function addByLink(text) {
   const before = queue.current?.uid;
   pick(song, Queue.addSong);
   $('searchInput').value = '';
-  showResults(`${queue.current.uid === before ? '已加入待播' : '開始播放'}：${song.title}`);
+  // 開始播的話 pick 已經切到歌詞，不用再顯示訊息
+  if (queue.current.uid === before) showResults(`已加入待播：${song.title}`);
 }
 
 async function searchByKeyword(keyword) {
