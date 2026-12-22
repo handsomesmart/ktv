@@ -5,7 +5,10 @@ import { createFavorites, STALE_MS } from './favorites.js';
 import { searchVideos, getVideoByLink, checkKey, refreshVideos } from './youtube-api.js';
 import { createPlayer } from './player.js';
 import { enableReorder } from './reorder.js';
-import { saveFile } from './backup.js';
+import { saveFile, buildBackup, readBackup } from './backup.js';
+import { createLyricsStore } from './lyrics-store.js';
+import { createLyricsPanel } from './lyrics-panel.js';
+import { guessSong } from './lrclib.js';
 import { apiErrorText, playErrorText } from './messages.js';
 import { songRow, button, pickButton, confirmButton } from './song-row.js';
 import { $, el, icon } from './dom.js';
@@ -14,6 +17,7 @@ const app = $('app');
 const picker = $('picker');
 const storage = createStorage(window.localStorage);
 const favorites = createFavorites(window.localStorage);
+const lyrics = createLyricsStore(window.localStorage);
 const desktop = matchMedia('(min-width: 900px) and (min-height: 500px)');
 
 let queue = Queue.restoreQueue(storage.loadQueue());
@@ -31,7 +35,10 @@ const player = createPlayer('player', {
   },
   ended() {
     if (queue.upcoming.length) next();
-    else setQueue(Queue.markIdle(queue));
+    else {
+      setQueue(Queue.markIdle(queue));
+      lyricsPanel.ended();
+    }
   },
   error(code) {
     playing = false;
@@ -44,6 +51,16 @@ const player = createPlayer('player', {
   },
 });
 
+const lyricsPanel = createLyricsPanel({
+  root: $('panelLyrics'), player, store: lyrics,
+  guess(song) {
+    const fav = favorites.get(song.id);
+    const guessed = guessSong(fav?.video.title ?? song.title);
+    return { name: fav?.name ?? guessed.name, artist: fav?.artist ?? guessed.artist };
+  },
+  onTiming: (on) => app.classList.toggle('timing', on),
+});
+
 function setQueue(nextQueue) {
   const changed = nextQueue.current?.uid !== queue.current?.uid;
   queue = nextQueue;
@@ -53,6 +70,8 @@ function setQueue(nextQueue) {
     hideNotice();
     if (queue.current) player.load(queue.current.id);
     else player.stop();
+    lyricsPanel.setSong(queue.current);
+    if (queue.current) selectTab('lyrics');
   }
   renderNow();
   renderQueue();
@@ -82,7 +101,7 @@ function renderNow() {
 }
 
 $('toggle').onclick = () => (playing ? player.pause() : player.play());
-$('restart').onclick = () => player.restart();
+$('restart').onclick = () => player.seek(0);
 $('skip').onclick = next;
 $('noticeNext').onclick = next;
 $('expand').onclick = () => {
@@ -186,12 +205,12 @@ function renderFavorites() {
   for (const id of ['favEmpty', 'sheetFavEmpty']) $(id).hidden = list.length > 0;
   // 電腦在分頁、手機在點歌面板，各放一份，由 CSS 決定顯示哪一份
   for (const id of ['favList', 'sheetFavList']) $(id).replaceChildren(...list.map(favoriteRow));
-  $('exportFav').disabled = !list.length;
 }
 
 // 另一個分頁改了收藏，這裡也跟著更新
 window.addEventListener('storage', (event) => {
   if (event.key === 'ktv.favorites' && !editing) changeFavorites(true);
+  if (queue.current && event.key === `ktv.lyrics.${queue.current.id}`) lyricsPanel.refresh();
 });
 
 /** YouTube 規定影片資料不能存超過 30 天，所以快到期就重新查 */
@@ -211,7 +230,7 @@ async function refreshOldVideos() {
 
 // ── 分頁 ──────────────────────────────────────────
 
-const TABS = { queue: ['tabQueue', 'panelQueue'], favorites: ['tabFavorites', 'panelFavorites'] };
+const TABS = { lyrics: ['tabLyrics', 'panelLyrics'], queue: ['tabQueue', 'panelQueue'], favorites: ['tabFavorites', 'panelFavorites'] };
 
 function selectTab(name) {
   for (const [key, [tab, panel]] of Object.entries(TABS)) {
@@ -223,13 +242,16 @@ function selectTab(name) {
 }
 for (const [key, [tab]] of Object.entries(TABS)) $(tab).onclick = () => selectTab(key);
 $('tabQueue').parentElement.onkeydown = (event) => {
-  if (!['ArrowLeft', 'ArrowRight'].includes(event.key) || !desktop.matches) return;
-  const name = $('tabQueue').getAttribute('aria-selected') === 'true' ? 'favorites' : 'queue';
+  const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+  if (!step) return;
+  const names = Object.keys(TABS).filter((n) => n !== 'favorites' || desktop.matches);
+  const now = names.findIndex((n) => $(TABS[n][0]).getAttribute('aria-selected') === 'true');
+  const name = names[(now + step + names.length) % names.length];
   selectTab(name);
   $(TABS[name][0]).focus();
 };
 // 手機版沒有收藏分頁，視窗變窄時回到待播
-desktop.onchange = () => { if (!desktop.matches) selectTab('queue'); };
+desktop.onchange = () => { if (!desktop.matches && !$('panelFavorites').hidden) selectTab('queue'); };
 
 // ── 搜尋 ──────────────────────────────────────────
 
@@ -384,9 +406,9 @@ $('originB').textContent = `${location.origin}/*`;
 
 $('exportFav').onclick = async () => {
   const day = new Date().toLocaleDateString('sv'); // 2026-12-22 這種格式
-  const total = favorites.list().length;
-  const result = await saveFile(favorites.exportText(), `ktv-backup-${day}.json`);
-  if (result !== 'cancelled') say('backupMessage', `已匯出 ${total} 首收藏。${result === 'downloaded' ? '檔案在瀏覽器的「下載」資料夾。' : ''}`);
+  const total = `${favorites.list().length} 首收藏、${Object.keys(lyrics.exportAll()).length} 份歌詞`;
+  const result = await saveFile(buildBackup(favorites, lyrics), `ktv-backup-${day}.json`);
+  if (result !== 'cancelled') say('backupMessage', `已匯出 ${total}。${result === 'downloaded' ? '檔案在瀏覽器的「下載」資料夾。' : ''}`);
 };
 $('importFav').onclick = () => $('importFile').click();
 $('importFile').onchange = async (event) => {
@@ -394,10 +416,12 @@ $('importFile').onchange = async (event) => {
   event.target.value = ''; // 同一個檔案可以再選一次
   if (!file) return;
   try {
-    const { added, updated, skipped } = favorites.importText(await file.text());
+    const result = readBackup(await file.text(), favorites, lyrics);
     editing = null;
     changeFavorites(true);
-    say('backupMessage', `匯入完成：新增 ${added} 首、更新 ${updated} 首、沒有變動 ${skipped} 首。`);
+    lyricsPanel.refresh();
+    const count = ({ added, updated, skipped }) => `新增 ${added}、更新 ${updated}、沒有變動 ${skipped}`;
+    say('backupMessage', `匯入完成。收藏：${count(result.favorites)}。歌詞：${count(result.lyrics)}。`);
     refreshOldVideos();
   } catch (error) {
     say('backupMessage', error.message, true);
@@ -407,6 +431,8 @@ $('importFile').onchange = async (event) => {
 // ── 開始 ──────────────────────────────────────────
 
 if (queue.current) player.cue(queue.current.id); // 上次唱到的歌先準備好，按播放才開始
+lyricsPanel.setSong(queue.current);
+if (queue.current) selectTab('lyrics');
 renderNow();
 renderQueue();
 renderFavorites();

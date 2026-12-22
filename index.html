@@ -124,11 +124,11 @@
           </ol>
         </details>
         <section class="backup">
-          <h3>備份收藏</h3>
-          <p class="muted">把收藏存成檔案，再到另一台裝置匯入。檔案不包含金鑰。匯入時會合併，不會刪掉原本的收藏。</p>
+          <h3>備份收藏和歌詞</h3>
+          <p class="muted">把收藏和歌詞存成檔案，再到另一台裝置匯入。檔案不包含金鑰。匯入時會合併，不會刪掉原本的資料。</p>
           <div class="row">
-            <button type="button" class="btn" id="exportFav">匯出收藏</button>
-            <button type="button" class="btn" id="importFav">匯入收藏</button>
+            <button type="button" class="btn" id="exportFav">匯出</button>
+            <button type="button" class="btn" id="importFav">匯入</button>
             <input type="file" id="importFile" accept=".json,application/json" hidden>
           </div>
           <p id="backupMessage" role="status"></p>
@@ -138,9 +138,11 @@
 
     <div class="tabs-view" id="tabsView">
       <div class="tabs" role="tablist">
+        <button type="button" role="tab" id="tabLyrics" aria-selected="false" aria-controls="panelLyrics" tabindex="-1">歌詞</button>
         <button type="button" role="tab" id="tabQueue" aria-selected="true" aria-controls="panelQueue">待播<span id="queueCount"></span></button>
         <button type="button" role="tab" id="tabFavorites" class="desktop-only" aria-selected="false" aria-controls="panelFavorites" tabindex="-1">收藏<span id="favCount"></span></button>
       </div>
+      <div class="tab-panel" role="tabpanel" id="panelLyrics" aria-labelledby="tabLyrics" hidden></div>
       <div class="tab-panel" role="tabpanel" id="panelQueue" aria-labelledby="tabQueue">
         <p class="empty" id="queueEmpty">搜尋歌名，點第一首歌</p>
         <ol class="songs" id="queueList"></ol>

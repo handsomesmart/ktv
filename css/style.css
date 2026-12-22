@@ -63,7 +63,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .sheet-head, .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .search { display: grid; gap: 10px; }
 .search-row { display: flex; gap: 8px; }
-input[type="search"], input[type="password"], #keyInput, .edit input { flex: 1; width: 100%; min-width: 0; height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+input[type="search"], input[type="password"], #keyInput, .edit input, .lyrics-form input { flex: 1; width: 100%; min-width: 0; height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 input::placeholder { color: var(--muted); opacity: 1; }
 .modes { display: flex; gap: 4px; margin: 0; padding: 4px; border: 0; border-radius: 12px; background: var(--surface); }
 .modes label { flex: 1; position: relative; cursor: pointer; }
@@ -115,6 +115,37 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .tab-panel { flex: 1; }
 .empty { padding: 32px 0; text-align: center; color: var(--muted); }
 
+/* 歌詞 */
+#panelLyrics { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.lyrics-tools, .lyrics-foot { flex: none; display: grid; gap: 8px; }
+.lyrics-tools:not(:empty), .lyrics-foot:not(:empty) { padding: 10px 0; }
+.lyrics-tools .row, .lyrics-foot .row, .lyrics-form .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.lyrics-tools .row .btn, .lyrics-foot .row .btn { flex: 1; padding: 0 8px; }
+.lyrics-tools .menu { display: flex; flex-wrap: wrap; gap: 8px; }
+.lyrics-tools .menu .btn { flex: 1; }
+.lyrics-tools .offset { background: none; color: var(--muted); }
+.lyrics-body { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.line { padding: 7px 4px; text-align: center; font-size: 1.125rem; line-height: 1.5; overflow-wrap: anywhere; }
+.synced .line { color: var(--muted); }
+.synced .line:first-child { margin-top: 20%; }
+.synced .source { padding-bottom: 45%; }
+.line.passed { color: var(--muted); }
+.synced .line.active, .line.active { color: var(--accent); font-size: 1.625rem; font-weight: 700; line-height: 1.4; }
+.source { padding: 20px 0; text-align: center; }
+.warn { color: var(--warn); }
+.tap { width: 100%; min-height: 72px; background: var(--text); color: var(--bg); font-size: 1.125rem; user-select: none; -webkit-user-select: none; }
+.tap:active { opacity: .75; }
+.lyrics-form { display: grid; gap: 10px; padding: 12px 2px; }
+.lyrics-form label { display: grid; gap: 4px; font-size: .875rem; color: var(--muted); }
+.lyrics-form input, .lyrics-form textarea { font-size: 1rem; color: var(--text); }
+.lyrics-form textarea { width: 100%; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-family: inherit; line-height: 1.6; resize: vertical; }
+.matches { list-style: none; display: grid; gap: 8px; padding-bottom: 16px; }
+.match { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 10px 14px; border: 0; border-radius: 12px; background: var(--surface); text-align: left; overflow-wrap: anywhere; }
+.match .badge { font-size: .8125rem; }
+.match .muted, .match .preview { grid-column: 1 / -1; }
+.match .preview { font-size: .875rem; }
+@media (hover: hover) { .match:hover { background: var(--surface-2); } }
+
 /* 設定 */
 .settings form { display: grid; gap: 10px; margin-bottom: 16px; }
 .settings .row { display: flex; gap: 8px; }
@@ -135,6 +166,7 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .tabs-view { flex: 1; padding: 0 16px; }
 .bottom-bar { flex: none; padding: 10px 16px; border-top: 1px solid var(--surface-2); background: var(--bg); }
 .bottom-bar .big { width: 100%; }
+.timing .bottom-bar { display: none; }
 /* 面板從下方滑出，上緣剛好接在影片下面，不會蓋住影片 */
 .picker { position: fixed; inset: var(--video-h) 0 0; z-index: 2; display: flex; flex-direction: column; gap: 10px; padding: 8px 16px 0; visibility: hidden; transform: translateY(100%); transition: transform .25s ease-out, visibility 0s .25s; }
 .picker-open .picker { visibility: visible; transform: none; transition: transform .25s ease-out; }
@@ -155,6 +187,7 @@ input::placeholder { color: var(--muted); opacity: 1; }
   .tabs-view { order: 3; min-height: 160px; }
   .bottom-bar { border: 0; padding-top: 0; }
   .tab-panel { overflow: visible; }
+  .lyrics-body { flex: none; max-height: 55dvh; }
   .picker { inset: 0 0 0 50%; transform: translateX(100%); }
   /* 點歌時改成左邊影片、右邊面板 */
   .picker-open { height: 100dvh; overflow: hidden; }

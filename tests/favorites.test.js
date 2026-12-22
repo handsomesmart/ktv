@@ -42,37 +42,31 @@ test('空間滿了回報失敗；資料壞掉時留下原始內容', () => {
   const bad = mem(); bad.m.set('ktv.favorites', '{oops'); const g = createFavorites(bad);
   assert.deepEqual(g.list(), []); g.add(A); assert.equal(bad.m.get('ktv.favorites.broken'), '{oops');
 });
-test('匯出再匯入到另一台，不含金鑰', () => {
-  const a = setup(); a.s.setItem('ktv.apiKey', 'SECRETKEY'); a.f.add(A); a.f.update(A.id, { name: '晴天', artist: '周杰倫' });
-  const text = a.f.exportText(); assert.ok(!text.includes('SECRETKEY'));
+test('匯出再匯入到另一台', () => {
+  const a = setup(); a.f.add(A); a.f.update(A.id, { name: '晴天', artist: '周杰倫' });
+  const text = a.f.exportList();
   const b = setup(); b.f.add(B);
-  assert.deepEqual(b.f.importText(text), { added: 1, updated: 0, skipped: 0 });
+  assert.deepEqual(b.f.mergeList(text), { added: 1, updated: 0, skipped: 0 });
   assert.equal(b.f.label(A).title, '晴天'); assert.equal(b.f.list().length, 2);
-  assert.deepEqual(b.f.importText(text), { added: 0, updated: 0, skipped: 1 });
+  assert.deepEqual(b.f.mergeList(text), { added: 0, updated: 0, skipped: 1 });
 });
 test('同一首歌留比較新的版本', () => {
   const a = setup(), b = setup(); a.f.add(A); b.f.add(A);
   a.tick(100); a.f.update(A.id, { name: '新', artist: '' });
-  const older = b.f.exportText();
-  assert.deepEqual(a.f.importText(older), { added: 0, updated: 0, skipped: 1 }); assert.equal(a.f.label(A).title, '新');
-  assert.deepEqual(b.f.importText(a.f.exportText()), { added: 0, updated: 1, skipped: 0 }); assert.equal(b.f.label(A).title, '新');
-});
-test('不對的檔案說清楚，而且不動到現有收藏', () => {
-  const { f } = setup(); f.add(A);
-  for (const t of ['', 'hello', '[]', 'null', '{"app":"other"}', '{"app":"ktv","version":1}']) assert.throws(() => f.importText(t), /不是 KTV/);
-  assert.throws(() => f.importText('{"app":"ktv","version":999,"favorites":[]}'), /較新/);
-  assert.equal(f.list().length, 1);
+  const older = b.f.exportList();
+  assert.deepEqual(a.f.mergeList(older), { added: 0, updated: 0, skipped: 1 }); assert.equal(a.f.label(A).title, '新');
+  assert.deepEqual(b.f.mergeList(a.f.exportList()), { added: 0, updated: 1, skipped: 0 }); assert.equal(b.f.label(A).title, '新');
 });
 test('備份檔裡的奇怪內容會被整理或略過', () => {
   const { f } = setup();
-  const r = f.importText(JSON.stringify({ app: 'ktv', version: 1, favorites: [null, 5, { id: 'javascript:1' }, { id: A.id, name: { x: 1 }, artist: 'x'.repeat(5000), video: 'no', evil: 1, updatedAt: 'NaN' }] }));
+  const r = f.mergeList([null, 5, { id: 'javascript:1' }, { id: A.id, name: { x: 1 }, artist: 'x'.repeat(5000), video: 'no', evil: 1, updatedAt: 'NaN' }]);
   assert.equal(r.added, 1); const [x] = f.list();
   assert.equal(x.name, null); assert.equal(x.artist.length, 200); assert.equal(x.evil, undefined); assert.equal(typeof x.updatedAt, 'number');
   assert.ok(f.label({ id: A.id }).title);
 });
 test('備份檔時間在未來，之後仍能修改和匯入', () => {
   const { f } = setup();
-  f.importText(JSON.stringify({ app: 'ktv', version: 1, favorites: [{ id: A.id, updatedAt: 9e15, video: { title: 'T' } }] }));
+  f.mergeList([{ id: A.id, updatedAt: 9e15, video: { title: 'T' } }]);
   assert.ok(f.list()[0].updatedAt <= 1000);
 });
 test('影片資料過期才更新，下架的歌留著並標記', () => {

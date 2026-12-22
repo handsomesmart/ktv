@@ -1,9 +1,8 @@
-// 收藏：儲存、搜尋、匯出和匯入。
+// 收藏：儲存、搜尋、合併。
 // name、artist 是使用者自己改的名字；null 表示沿用影片的標題和頻道。
 import { cleanSong, cleanText, isVideoId, normalizeKeyword } from './util.js';
 
 const KEY = 'ktv.favorites';
-const VERSION = 1;
 const DAY = 86400_000;
 /** YouTube 規定影片資料最多存 30 天，提早在第 25 天更新 */
 export const STALE_MS = 25 * DAY;
@@ -111,20 +110,13 @@ export function createFavorites(store, now = Date.now) {
       }));
     },
 
-    exportText: () => JSON.stringify({
-      app: 'ktv', version: VERSION, exportedAt: new Date(now()).toISOString(), favorites: read(),
-    }, null, 2),
+    exportList: () => read(),
 
     /** 合併匯入：沒有的加進來，同一首歌留比較新的。回傳各有幾首 */
-    importText(text) {
-      let data;
-      try { data = JSON.parse(text); } catch { /* 下面一起處理 */ }
-      if (data?.app !== 'ktv' || !Array.isArray(data.favorites)) throw new Error('這不是 KTV 的備份檔。');
-      if (data.version > VERSION) throw new Error('這個備份檔來自較新的版本，請重新整理網頁後再匯入。');
-
+    mergeList(records) {
       const merged = new Map(read().map((f) => [f.id, f]));
       const count = { added: 0, updated: 0, skipped: 0 };
-      for (const f of data.favorites.map(cleanRecord).filter(Boolean)) {
+      for (const f of records.map(cleanRecord).filter(Boolean)) {
         const mine = merged.get(f.id);
         if (mine && mine.updatedAt >= f.updatedAt) {
           count.skipped += 1;

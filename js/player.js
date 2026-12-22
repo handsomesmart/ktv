@@ -1,4 +1,4 @@
-// 包裝 YouTube IFrame Player，外面只需要知道：載入、準備好但先不播（cue）、播放、暫停、重唱、停止。
+// 包裝 YouTube IFrame Player，外面只需要知道：載入、準備好但先不播（cue）、播放、暫停、跳到某一秒、停止。
 
 const STATE = { ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3 };
 
@@ -92,9 +92,10 @@ export function createPlayer(elementId, on) {
       else build();
     },
     pause() { if (ready) player.pauseVideo(); },
-    restart() {
+    time: () => (ready && wantedId ? player.getCurrentTime() || 0 : 0),
+    seek(seconds) {
       if (!ready) return;
-      player.seekTo(0, true);
+      player.seekTo(seconds, true);
       player.playVideo();
     },
     stop() {
